@@ -8,13 +8,16 @@ import torch
 import torch.utils.data as data
 from torchvision.transforms import v2
 
-from src.arcs.freq_restormer import FREQ_TRANS
+from src.arcs.freq_transformer import FREQ_TRANS
 from utils.losses import Charbonnier_Scharr
 
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 import matplotlib.pyplot as plt
+
+
+MODEL_NAME = 'overfit384x384crops'
 
 
 #Collab train
@@ -56,7 +59,30 @@ else:
     if not result_save_dir.exists():
         result_save_dir.mkdir()
 
-MODEL_NAME = '384x384_20_images'
+
+def load_checkpoint(checkpoint_path, model, optimizer=None, scheduler=None, device=torch.device('cuda')):
+    checkpoint = torch.load(checkpoint_path, map_location=device)
+
+    model.load_state_dict(checkpoint['model_state_dict'])
+
+    if optimizer is not None:
+        optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+
+    if scheduler is not None and checkpoint['scheduler_state_dict'] is not None:
+        scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+
+    start_epoch = checkpoint['epoch'] + 1
+    best_val_loss = checkpoint['best_val_loss']
+
+    return start_epoch, best_val_loss
+
+def set_seed(seed=42):
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    random.seed(seed)
+    generator = torch.Generator().manual_seed(seed)
+    return generator
+generator = set_seed(42)
 
 train_transforms = v2.Compose([
     v2.ToImage(),
@@ -78,30 +104,6 @@ val_transforms = v2.Compose([
 ])
 
 
-def set_seed(seed=42):
-    torch.manual_seed(seed)
-    np.random.seed(seed)
-    random.seed(seed)
-    generator = torch.Generator().manual_seed(seed)
-    return generator
-
-generator = set_seed(42)
-
-def load_checkpoint(checkpoint_path, model, optimizer=None, scheduler=None, device=torch.device('cuda')):
-    checkpoint = torch.load(checkpoint_path, map_location=device)
-
-    model.load_state_dict(checkpoint['model_state_dict'])
-
-    if optimizer is not None:
-        optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-
-    if scheduler is not None and checkpoint['scheduler_state_dict'] is not None:
-        scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
-
-    start_epoch = checkpoint['epoch'] + 1
-    best_val_loss = checkpoint['best_val_loss']
-
-    return start_epoch, best_val_loss
 
 class Dataset(data.Dataset):
     def __init__(self, blur_path, sharp_path, transforms):
@@ -128,7 +130,44 @@ class Dataset(data.Dataset):
         return self.len
 
 
+def split_dataset(x_path, y_path, split = [0.7, 0.15], check_names = False):
+    x = sorted(os.path.join(x_path, i) for i in os.listdir(x_path))
+    y = sorted(os.path.join(y_path, i) for i in os.listdir(y_path))
 
+    assert len(x) == len(y)
+
+    if check_names:
+        for x_, y_ in zip(x,y):
+            if os.path.basename(x_) != os.path.basename(y_):
+                print(f"image titles are not the same,\n check images {x_} & {y_}")
+
+    l = len(x)
+
+    train_bound = int(split[0] * l)
+    val_bound = int(train_bound + split[1] * l)
+
+    if len(split) == 3 or split[2] is not None:
+        assert sum(split) == 1
+
+    dataset = {}
+
+    x_train = x[: train_bound]
+    y_train = y[: train_bound]
+
+    x_val = x[train_bound : val_bound]
+    y_val = y[train_bound : val_bound]
+
+    x_test = x[val_bound : ]
+    y_test = x[val_bound : ]
+
+    dataset["train"] = {"x" : x_train, "y" : y_train}
+    dataset["val"] = {"x" : x_val, "y" : y_val}
+    dataset["test"] = {"x" : x_test, "y" : y_test}
+
+    return dataset
+
+
+"""
 blur_images = sorted(os.path.join(blur_path, i) for i in os.listdir(blur_path))
 sharp_images = sorted(os.path.join(sharp_path, i) for i in os.listdir(sharp_path))
 
@@ -143,35 +182,37 @@ val_sharp = sharp_images[tr_bound:v_bound]
 
 test_blur = blur_images[v_bound:]
 test_sharp = sharp_images[v_bound:]
+"""
 
+dataset = split_dataset(blur_path, sharp_path, [0.7, 0.15])
+
+train_blur, train_sharp = dataset["train"]["x"], dataset["train"]["y"]
 train_dataset = Dataset(train_blur, train_sharp, transforms=train_transforms)
+
+val_blur, val_sharp = dataset["val"]["x"], dataset["val"]["y"]
 val_dataset = Dataset(val_blur, val_sharp, transforms=val_transforms)
+
+test_blur, test_sharp = dataset["test"]["x"], dataset["test"]["y"]
 test_dataset = Dataset(test_blur, test_sharp, transforms=val_transforms)
 
+
 tiny_dataset = Dataset(train_blur, train_sharp, transforms=train_transforms)
-tiny_dataset = torch.utils.data.Subset(tiny_dataset, range(0,6))
+tiny_dataset = torch.utils.data.Subset(tiny_dataset, [0]*10)
 
 tiny_dataset_val = Dataset(train_blur, train_sharp, transforms=val_transforms)
-tiny_dataset_val = torch.utils.data.Subset(tiny_dataset_val, [0,1])
+tiny_dataset_val = torch.utils.data.Subset(tiny_dataset_val, [0])
+
 print(f"train: {len(train_dataset)} pics\n val: {len(val_dataset)} pics\n test: {len(test_dataset)} pics\n ")
 
-random_pic = train_dataset.__getitem__(np.random.randint(0, len(train_dataset)))[0]
-h, w = random_pic.shape[-2:]
-print(f'shape = {h}, {w}')
-
-r = 0.09 * h
-r_outer = 0.7 * h
-# f = create_gaussian_filter(h,w,r) * create_gaussian_filter(h,w,r_outer,False)
-#f = create_filter(h, w, h * 0.06) * create_filter(h, w, h * 0.3, False)
 
 #################
 DEVICE = torch.device("cuda:0")
 
-MODEL = FREQ_TRANS(10000).to(DEVICE)
+MODEL = FREQ_TRANS().to(DEVICE)
 
-BATCH_SIZE = 3
+BATCH_SIZE = 10
 
-EPOCHS =25000
+EPOCHS = 5000
 
 LR = 0.0003
 
@@ -224,7 +265,9 @@ def train_and_val(train_load, val_load,
         train_tqdm = tqdm(train_load, leave=True)
         mean_loss = 0
         for b, (blur, sharp) in enumerate(train_tqdm):
-            blur, sharp = blur.to(device), sharp.to(device)
+            blur = blur.to(device)
+            sharp = sharp.to(device)
+
             pred = model(blur)
 
             # sharp_mag, _ = fft_img(sharp, True)
@@ -252,7 +295,9 @@ def train_and_val(train_load, val_load,
 
             mean_loss = 0
             for b, (blur, sharp) in enumerate(val_tqdm):
-                blur, sharp = blur.to(device), sharp.to(device)
+                blur = blur.to(device)
+                sharp = sharp.to(device)
+
                 pred = model(blur)
 
                 # sharp_mag, _ = fft_img(sharp, True)

@@ -3,10 +3,8 @@ import torch.nn as nn
 
 import torch.nn.functional as F
 
-
 from arc_utils import LayerNorm2d, complexNorm, complexRELU, GaussianRingCanonicalMask, FrequencyMask, getPhaseOnlyImg
 
-from UNet import UNet
 
 device = torch.device("cuda:0")
 
