@@ -20,45 +20,29 @@ import matplotlib.pyplot as plt
 MODEL_NAME = 'overfit384x384crops'
 
 
-#Collab train
 if Path('/content/drive/MyDrive').exists():
     dataset_path = Path('/content/drive/MyDrive/gopro_deblur')
-
-    blur_path = dataset_path / 'blur/images'
-    sharp_path = dataset_path / 'sharp/images'
-
-    best_model_save_dir = Path('/best_models')
-    if not best_model_save_dir.exists():
-        best_model_save_dir.mkdir()
-
-    checkpoint_save_dir = Path('/checkpoints')
-    if not checkpoint_save_dir.exists():
-        checkpoint_save_dir.mkdir()
-
-    result_save_dir = Path('/results')
-    if not result_save_dir.exists():
-        result_save_dir.mkdir()
-
-
-#Origin train
+    output_path = Path('/content/drive/MyDrive/deblur_experiments')
 else:
     dataset_path = Path(r'Z:\datasets\gopro_deblur')
+    output_path = Path(r'Z:\PYTHON\projects\Motion deblurring\experiments')
 
-    blur_path = dataset_path / 'blur\images renamed'
-    sharp_path = dataset_path / 'sharp\images renamed'
+blur_path = dataset_path / 'blur' / 'images renamed'
+sharp_path = dataset_path / 'sharp' / 'images renamed'
 
-    best_model_save_dir = Path(r'\best_models')
-    if not best_model_save_dir.exists():
-        best_model_save_dir.mkdir()
+best_model_save_dir = output_path / 'best_models'
+checkpoint_save_dir = output_path / 'checkpoints'
+result_save_dir = output_path / 'results'
 
-    checkpoint_save_dir = Path(r'\checkpoints')
-    if not checkpoint_save_dir.exists():
-        checkpoint_save_dir.mkdir()
+for path in (
+    best_model_save_dir,
+    checkpoint_save_dir,
+    result_save_dir
+):
+    path.mkdir(parents=True, exist_ok=True)
 
-    result_save_dir = Path(r'\results')
-    if not result_save_dir.exists():
-        result_save_dir.mkdir()
 
+checkpoint_path = checkpoint_save_dir / f'__checkpoint_{MODEL_NAME}.pt'
 
 def load_checkpoint(checkpoint_path, model, optimizer=None, scheduler=None, device=torch.device('cuda')):
     checkpoint = torch.load(checkpoint_path, map_location=device)
@@ -74,7 +58,10 @@ def load_checkpoint(checkpoint_path, model, optimizer=None, scheduler=None, devi
     start_epoch = checkpoint['epoch'] + 1
     best_val_loss = checkpoint['best_val_loss']
 
-    return start_epoch, best_val_loss
+    train_history = checkpoint["train_history"]
+    val_history = checkpoint["val_history"]
+
+    return start_epoch, best_val_loss, train_history, val_history
 
 def set_seed(seed=42):
     torch.manual_seed(seed)
@@ -90,7 +77,7 @@ train_transforms = v2.Compose([
     v2.RandomHorizontalFlip(p=0.5),
     v2.RandomVerticalFlip(p=0.5),
     v2.RandomChoice([
-        v2.Lambda(lambda x: x),
+        v2.Identity(),
         v2.RandomRotation((90, 90)),
         v2.RandomRotation((180, 180)),
         v2.RandomRotation((270, 270)),
@@ -134,20 +121,18 @@ def split_dataset(x_path, y_path, split = [0.7, 0.15], check_names = False):
     x = sorted(os.path.join(x_path, i) for i in os.listdir(x_path))
     y = sorted(os.path.join(y_path, i) for i in os.listdir(y_path))
 
+    assert sum(split) == 1
     assert len(x) == len(y)
 
     if check_names:
         for x_, y_ in zip(x,y):
             if os.path.basename(x_) != os.path.basename(y_):
-                print(f"image titles are not the same,\n check images {x_} & {y_}")
+                raise ValueError(f"image titles are not the same,\n check images {x_} & {y_}")
 
     l = len(x)
 
     train_bound = int(split[0] * l)
     val_bound = int(train_bound + split[1] * l)
-
-    if len(split) == 3 or split[2] is not None:
-        assert sum(split) == 1
 
     dataset = {}
 
@@ -157,8 +142,8 @@ def split_dataset(x_path, y_path, split = [0.7, 0.15], check_names = False):
     x_val = x[train_bound : val_bound]
     y_val = y[train_bound : val_bound]
 
-    x_test = x[val_bound : ]
-    y_test = x[val_bound : ]
+    x_test = x[val_bound :]
+    y_test = y[val_bound :]
 
     dataset["train"] = {"x" : x_train, "y" : y_train}
     dataset["val"] = {"x" : x_val, "y" : y_val}
@@ -184,7 +169,7 @@ test_blur = blur_images[v_bound:]
 test_sharp = sharp_images[v_bound:]
 """
 
-dataset = split_dataset(blur_path, sharp_path, [0.7, 0.15])
+dataset = split_dataset(blur_path, sharp_path, split=[0.7, 0.15], check_names=True)
 
 train_blur, train_sharp = dataset["train"]["x"], dataset["train"]["y"]
 train_dataset = Dataset(train_blur, train_sharp, transforms=train_transforms)
@@ -225,39 +210,39 @@ OPTIMIZER = torch.optim.Adam(
 
 #################
 
-train_load = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True)
-val_load = DataLoader(val_dataset, batch_size=BATCH_SIZE, shuffle=False)
+train_load = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True, generator=generator)
+val_load = DataLoader(val_dataset, batch_size=1, shuffle=False)
 test_load = DataLoader(test_dataset, batch_size=BATCH_SIZE, shuffle=False)
 
-tiny_load = DataLoader(tiny_dataset, batch_size=BATCH_SIZE, shuffle=True)
+tiny_load = DataLoader(tiny_dataset, batch_size=BATCH_SIZE, shuffle=False)
 tiny_load_val = DataLoader(tiny_dataset_val, batch_size=1, shuffle=False)
 
-
-SCHEDULER = torch.optim.lr_scheduler.CosineAnnealingLR(
-    OPTIMIZER,
-    T_max=EPOCHS * len(tiny_load),
-    eta_min=1e-5
-)
 
 def train_and_val(train_load, val_load,
                   device=DEVICE,
                   model=MODEL,
                   epochs=EPOCHS,
                   optimizer=OPTIMIZER,
-                  scheduler=SCHEDULER
+                  resume = True
                   ):
 
-    checkpoint_path = checkpoint_save_dir / 'last.pt'
-    if checkpoint_path.exists():
-        start_epoch, best_val_loss = load_checkpoint(checkpoint_path, model, optimizer, scheduler, device)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer,
+        T_max=epochs * len(train_load),
+        eta_min=1e-5
+    )
+
+    if resume and checkpoint_path.exists():
+        start_epoch, best_val_loss, train_history, val_history = load_checkpoint(
+            checkpoint_path, model, optimizer, scheduler, device
+        )
     else:
         start_epoch = 0
         best_val_loss = float('inf')
+        train_history = []
+        val_history = []
 
-    train_history = []
-    val_history = []
-
-    print(f'{epochs * len(train_load)} grad descents training is started')
+    print(f'{epochs * len(train_load)} grad descents training are started')
 
     for epoch in range(start_epoch, epochs):
         model.train()
@@ -278,7 +263,7 @@ def train_and_val(train_load, val_load,
             optimizer.zero_grad()
             loss.backward()
 
-            torch.nn.utils.clip_grad_norm_(MODEL.parameters(), max_norm=1.0)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
 
             optimizer.step()
             scheduler.step()
@@ -319,8 +304,10 @@ def train_and_val(train_load, val_load,
                 'model_state_dict': model.state_dict(),
                 'optimizer_state_dict': optimizer.state_dict(),
                 'scheduler_state_dict': scheduler.state_dict() if scheduler is not None else None,
-                'best_val_loss': best_val_loss,
-            }, checkpoint_save_dir / f'last.pt')
+                'best_val_loss' : best_val_loss,
+                'train_history' : train_history,
+                'val_history' : val_history
+            }, checkpoint_path)
 
             if (epoch + 1) % 100 == 0:
                 plot_learning_metrics(train_history, val_history, fig_name= f'{MODEL_NAME}_auto_save', show=False, checkpoint = True)
@@ -328,18 +315,30 @@ def train_and_val(train_load, val_load,
 
     return train_history, val_history
 
-def plot_learning_metrics(*args, fig_name: str = '', show = True, checkpoint = False):
-    plt.title("Loss")
-    plt.plot(args[0], label='train')
-    plt.plot(args[1], label='val')
+def plot_learning_metrics(
+    train_history,
+    val_history,
+    fig_name='',
+    show=True,
+    checkpoint=False
+):
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    ax.set_title("Loss")
+    ax.plot(train_history, label='train')
+    ax.plot(val_history, label='val')
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel("Loss")
+    ax.legend()
+    ax.grid()
+
+    save_dir = checkpoint_save_dir if checkpoint else result_save_dir
+    fig.savefig(save_dir / f'learning_metrics_{fig_name}.png')
+
     if show:
         plt.show()
-    if not result_save_dir.exists():
-        result_save_dir.mkdir()
-    if checkpoint:
-        plt.savefig(checkpoint_save_dir / ('learning_metrics_' + fig_name + '.png'))
-    else:
-        plt.savefig(result_save_dir / ('learning_metrics_' + fig_name + '.png'))
+
+    plt.close(fig)
 
 
 if __name__ == "__main__":

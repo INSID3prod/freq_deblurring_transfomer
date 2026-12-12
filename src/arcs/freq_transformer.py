@@ -3,8 +3,14 @@ import torch.nn as nn
 
 import torch.nn.functional as F
 
-from arc_utils import LayerNorm2d, complexNorm, complexRELU, GaussianRingCanonicalMask, FrequencyMask, getPhaseOnlyImg
-
+from arc_utils import (
+    LayerNorm2d,
+    complexNorm,
+    complexRELU,
+    GaussianRingCanonicalMask,
+    FrequencyMask,
+    getPhaseOnlyImg
+)
 
 device = torch.device("cuda:0")
 
@@ -57,6 +63,7 @@ class complexGate(nn.Module):
 
         return out
 
+
 class Gate(nn.Module):
     def __init__(self, dim: int, expand: int = None):
         super().__init__()
@@ -72,7 +79,8 @@ class Gate(nn.Module):
     def forward(self, inp):
         residual = inp
 
-        x = self.in_proj(inp)
+        x = self.norm(inp)
+        x = self.in_proj(x)
         x1, x2 = self.conv_3x3(x).chunk(2, dim = 1)
         x1 = self.gelu(x1)
         x = self.out_proj(x1 * x2)
@@ -92,6 +100,9 @@ class FreqAttention_Block(nn.Module):
         self.norm = LayerNorm2d(dim)
 
         self.qkv = nn.Conv2d(dim, dim * 3, kernel_size=1, dtype=torch.complex64)
+
+        self.q_norm = complexNorm(dim)
+        self.k_norm = complexNorm(dim)
 
         self.Gauss_init_mask = GaussianRingCanonicalMask(num_heads=num_heads, canonical_size=64)
         self.freq_mask = FrequencyMask(num_heads=num_heads)
@@ -114,6 +125,7 @@ class FreqAttention_Block(nn.Module):
         return x.view(b, ch * num_heads, h, w)
 
     def forward(self, inp):
+        _, _, h, w = inp.shape
 
         residual = inp
 
@@ -121,23 +133,23 @@ class FreqAttention_Block(nn.Module):
 
         x_f = torch.fft.rfft2(x, norm='ortho') #B, C, H, W~
 
-        h, w_ = x_f.shape[-2:]
-
         qkv = self.qkv(x_f)
 
         q, k, v = qkv.chunk(3, dim=1)
+
+        q = self.q_norm(q)
+        k = self.k_norm(k)
 
         q = self.split_2_heads(q, self.num_heads)
         k = self.split_2_heads(k, self.num_heads)
         v = self.split_2_heads(v, self.num_heads)
         # B, Ch, h, H, W~
 
-        W_q = self.Gauss_init_mask(h, w_)
-        W_k = self.Gauss_init_mask(h, w_)
+        W_mask = self.Gauss_init_mask(h, w)
         #W_v = self.freq_mask(h, w_)
 
-        q = q * W_q
-        k = k * W_k
+        q = q * W_mask
+        k = k * W_mask
 
         att = v * (q * torch.conj(k))
 
@@ -173,7 +185,7 @@ class TRANSFORMER_BLOCK(nn.Module):
 
     def forward(self, x, skip = None):
         if self.mode == 'down':
-            x = self.blocks(x) + x
+            x = self.blocks(x)
             return x, x
 
         elif self.mode == 'up':
@@ -182,11 +194,11 @@ class TRANSFORMER_BLOCK(nn.Module):
                 x = F.interpolate(x, skip.shape[-2:], mode='nearest')
             x = torch.cat((x, skip), dim=1)
             x = self.reduce(x)
-            x = self.blocks(x) + x
+            x = self.blocks(x)
             return x
 
         elif self.mode == 'neck':
-            x = self.blocks(x) + x
+            x = self.blocks(x)
             return x
 
 
@@ -227,7 +239,7 @@ class FREQ_TRANS(nn.Module):
         assert num_layers == len(num_sub_blocks) + 1
         assert num_layers > 2
 
-        self.feature_extractor = FEATURE_EXTRACTOR(in_channels =in_channels + 1, out_channels= dim_, num_layers= 1)
+        self.feature_extractor = FEATURE_EXTRACTOR(in_channels =in_channels * 2, out_channels= dim_, num_layers= 1)
 
         dims = [dim_ * (2**l) for l in range(num_layers)]
 
@@ -283,7 +295,7 @@ class FREQ_TRANS(nn.Module):
     def forward(self, inp):
         residual = inp
 
-        x = torch.cat((inp, getPhaseOnlyImg(inp, True)), dim= 1) # 4, H, W
+        x = torch.cat((inp, getPhaseOnlyImg(inp, True)), dim= 1) # 6, H, W
 
         x = self.feature_extractor(x)
 
