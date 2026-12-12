@@ -16,6 +16,18 @@ class LayerNorm2d(nn.Module):
         x = self.norm(x)
         return x.permute(0, 3, 1, 2)
 
+class complexNorm(nn.Module):
+    def __init__(self, dim: int):
+        super().__init__()
+        self.norm = LayerNorm2d(2*dim)
+
+    def forward(self, x):
+        x_cat = torch.cat((torch.real(x), torch.imag(x)), dim=1)
+        re, im = self.norm(x_cat).chunk(2, dim=1)
+        return torch.complex(re, im)
+
+
+
 class MagOnlyLayerNorm2d(nn.Module):
     def __init__(self, channels, eps=1e-6):
         super().__init__()
@@ -31,7 +43,7 @@ class MagOnlyLayerNorm2d(nn.Module):
 
         return z * scale
 
-class complexGELU(nn.Module):
+class complexRELU(nn.Module):
     def __init__(self, dim,
                  mode: str = None,
                  eps = 1e-6):
@@ -49,10 +61,10 @@ class complexGELU(nn.Module):
         if self.mode == 'mag_only':
             mag = torch.abs(z)
             phase = z / (mag + self.eps)
-            return F.gelu(mag + self.bias) * phase
+            return F.relu(mag + self.bias) * phase
         else:
-            gelu_Re = F.gelu(torch.real(z))
-            gelu_Im = F.gelu(torch.imag(z))
+            gelu_Re = F.relu(torch.real(z))
+            gelu_Im = F.relu(torch.imag(z))
             return torch.complex(gelu_Re, gelu_Im)
 
 
@@ -254,7 +266,7 @@ class FrequencyMask(nn.Module):
 
 
 
-def get_phase_only_img(img: torch.Tensor, log: bool = True) -> torch.Tensor:
+def getPhaseOnlyImg(img: torch.Tensor, log: bool = True) -> torch.Tensor:
 
     fft = torch.fft.rfft2(img, norm='ortho')
     phase = torch.angle(fft)

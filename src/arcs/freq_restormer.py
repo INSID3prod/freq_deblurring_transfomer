@@ -4,7 +4,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
-from utils import LayerNorm2d, MagOnlyLayerNorm2d, complexGELU, GaussianRingCanonicalMask, FrequencyMask, get_phase_only_img
+from arc_utils import LayerNorm2d, complexNorm, complexRELU, GaussianRingCanonicalMask, FrequencyMask, getPhaseOnlyImg
 
 from UNet import UNet
 
@@ -33,17 +33,17 @@ class FEATURE_EXTRACTOR(nn.Module):
         return self.layers(inp)
 
 
-class gateGEGLU(nn.Module):
+class complexGate(nn.Module):
     def __init__(self, dim: int, expand_dim: float = 1):
         super().__init__()
 
-        self.norm = MagOnlyLayerNorm2d(dim)
+        self.norm = complexNorm(dim)
 
         conv_dim = dim * 2 if expand_dim == 1 else int(dim * expand_dim * 2)
 
         self.proj = nn.Conv2d(in_channels=dim, out_channels=conv_dim, kernel_size=1, dtype=torch.complex64)
 
-        self.gelu = complexGELU(dim)
+        self.act = complexRELU(dim, mode="mag_only")
 
 
     def forward(self, inp):
@@ -53,7 +53,7 @@ class gateGEGLU(nn.Module):
 
         x1, x2 = self.proj(x).chunk(2, dim=1)
 
-        x1 = self.gelu(x1)
+        x1 = self.act(x1)
 
         out = x1 * x2 + residual
 
@@ -91,14 +91,14 @@ class FreqAttention_Block(nn.Module):
         assert dim % num_heads == 0
         self.Ch = dim // num_heads
 
-        self.norm = MagOnlyLayerNorm2d(dim)
+        self.norm = LayerNorm2d(dim)
 
         self.qkv = nn.Conv2d(dim, dim * 3, kernel_size=1, dtype=torch.complex64)
 
         self.Gauss_init_mask = GaussianRingCanonicalMask(num_heads=num_heads, canonical_size=64)
         self.freq_mask = FrequencyMask(num_heads=num_heads)
 
-        self.gate = gateGEGLU(dim=dim)
+        self.gate = complexGate(dim=dim)
 
     """
     def complex_init(self, h, H, W):
@@ -119,11 +119,11 @@ class FreqAttention_Block(nn.Module):
 
         residual = inp
 
-        x_f = torch.fft.rfft2(inp, norm='ortho') #B, C, H, W~
+        x = self.norm(inp)
+
+        x_f = torch.fft.rfft2(x, norm='ortho') #B, C, H, W~
 
         h, w_ = x_f.shape[-2:]
-
-        x_f = self.norm(x_f)
 
         qkv = self.qkv(x_f)
 
@@ -229,7 +229,7 @@ class FREQ_TRANS(nn.Module):
         assert num_layers == len(num_sub_blocks) + 1
         assert num_layers > 2
 
-        self.feature_extr = FEATURE_EXTRACTOR(in_channels = in_channels + 1, out_channels= dim_, num_layers= 1)
+        self.feature_extractor = FEATURE_EXTRACTOR(in_channels =in_channels + 1, out_channels= dim_, num_layers= 1)
 
         dims = [dim_ * (2**l) for l in range(num_layers)]
 
@@ -285,9 +285,9 @@ class FREQ_TRANS(nn.Module):
     def forward(self, inp):
         residual = inp
 
-        x = torch.cat((inp, get_phase_only_img(inp, True)), dim= 1) # 4, H, W
+        x = torch.cat((inp, getPhaseOnlyImg(inp, True)), dim= 1) # 4, H, W
 
-        x = self.feature_extr(x)
+        x = self.feature_extractor(x)
 
         #---------------------------------------------U-Net---------------------------------------------#
 

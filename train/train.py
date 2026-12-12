@@ -16,31 +16,45 @@ from tqdm import tqdm
 
 import matplotlib.pyplot as plt
 
+
+#Collab train
 if Path('/content/drive/MyDrive').exists():
-    path = Path('/content/drive/MyDrive/gopro_deblur')
-    blur_path = path / 'blur/images'
-    sharp_path = path / 'sharp/images'
+    dataset_path = Path('/content/drive/MyDrive/gopro_deblur')
 
-    model_save_dir = path / 'checkpoints'
-    #if not model_save_dir.exists():
-        #model_save_dir.mkdir()
+    blur_path = dataset_path / 'blur/images'
+    sharp_path = dataset_path / 'sharp/images'
+
+    best_model_save_dir = Path('/best_models')
+    if not best_model_save_dir.exists():
+        best_model_save_dir.mkdir()
+
+    checkpoint_save_dir = Path('/checkpoints')
+    if not checkpoint_save_dir.exists():
+        checkpoint_save_dir.mkdir()
+
     result_save_dir = Path('/results')
-
-else:
-    path = Path(r'Z:\datasets\gopro_deblur')
-    blur_path = path / 'blur\images renamed'
-    sharp_path = path / 'sharp\images renamed'
-
-    #root = Path(r'Z:\PYTHON\projects\Motion deblurring')
-    model_save_dir = Path(r'\models')
-    if not model_save_dir.exists():
-        model_save_dir.mkdir()
-    result_save_dir = Path(r'train\results')
     if not result_save_dir.exists():
         result_save_dir.mkdir()
 
-if not model_save_dir.exists():
-    model_save_dir.mkdir()
+
+#Origin train
+else:
+    dataset_path = Path(r'Z:\datasets\gopro_deblur')
+
+    blur_path = dataset_path / 'blur\images renamed'
+    sharp_path = dataset_path / 'sharp\images renamed'
+
+    best_model_save_dir = Path(r'\best_models')
+    if not best_model_save_dir.exists():
+        best_model_save_dir.mkdir()
+
+    checkpoint_save_dir = Path(r'\checkpoints')
+    if not checkpoint_save_dir.exists():
+        checkpoint_save_dir.mkdir()
+
+    result_save_dir = Path(r'\results')
+    if not result_save_dir.exists():
+        result_save_dir.mkdir()
 
 MODEL_NAME = '384x384_20_images'
 
@@ -192,7 +206,7 @@ def train_and_val(train_load, val_load,
                   scheduler=SCHEDULER
                   ):
 
-    checkpoint_path = model_save_dir / 'last.pt'
+    checkpoint_path = checkpoint_save_dir / 'last.pt'
     if checkpoint_path.exists():
         start_epoch, best_val_loss = load_checkpoint(checkpoint_path, model, optimizer, scheduler, device)
     else:
@@ -211,7 +225,7 @@ def train_and_val(train_load, val_load,
         mean_loss = 0
         for b, (blur, sharp) in enumerate(train_tqdm):
             blur, sharp = blur.to(device), sharp.to(device)
-            pred, pred_f, H = model(blur)
+            pred = model(blur)
 
             # sharp_mag, _ = fft_img(sharp, True)
             # loss = mix_loss(pred, sharp, pred_mag, sharp_mag, a = 0.7)
@@ -220,7 +234,9 @@ def train_and_val(train_load, val_load,
 
             optimizer.zero_grad()
             loss.backward()
+
             torch.nn.utils.clip_grad_norm_(MODEL.parameters(), max_norm=1.0)
+
             optimizer.step()
             scheduler.step()
 
@@ -237,7 +253,7 @@ def train_and_val(train_load, val_load,
             mean_loss = 0
             for b, (blur, sharp) in enumerate(val_tqdm):
                 blur, sharp = blur.to(device), sharp.to(device)
-                pred, pred_f, H = model(blur)
+                pred = model(blur)
 
                 # sharp_mag, _ = fft_img(sharp, True)
                 # loss = mix_loss(pred, sharp, pred_mag, sharp_mag, a = 0.7)
@@ -251,7 +267,7 @@ def train_and_val(train_load, val_load,
             val_history.append(val_loss)
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
-                torch.save(model.state_dict(), model_save_dir / (MODEL_NAME + f'_best.pt'))
+                torch.save(model.state_dict(), best_model_save_dir / (MODEL_NAME + f'_best.pt'))
                 print('Best model saved!')
             torch.save({
                 'epoch': epoch,
@@ -259,15 +275,15 @@ def train_and_val(train_load, val_load,
                 'optimizer_state_dict': optimizer.state_dict(),
                 'scheduler_state_dict': scheduler.state_dict() if scheduler is not None else None,
                 'best_val_loss': best_val_loss,
-            }, model_save_dir / f'last.pt')
+            }, checkpoint_save_dir / f'last.pt')
 
             if (epoch + 1) % 100 == 0:
-                plot_learning_metrics(train_history, val_history, fig_name= f'{MODEL_NAME}_auto_save', show=False)
+                plot_learning_metrics(train_history, val_history, fig_name= f'{MODEL_NAME}_auto_save', show=False, checkpoint = True)
                 print('metrics added to results')
 
     return train_history, val_history
 
-def plot_learning_metrics(*args, fig_name: str = '', show = True):
+def plot_learning_metrics(*args, fig_name: str = '', show = True, checkpoint = False):
     plt.title("Loss")
     plt.plot(args[0], label='train')
     plt.plot(args[1], label='val')
@@ -275,7 +291,10 @@ def plot_learning_metrics(*args, fig_name: str = '', show = True):
         plt.show()
     if not result_save_dir.exists():
         result_save_dir.mkdir()
-    plt.savefig(result_save_dir / ('learning_metrics_' + fig_name + '.png'))
+    if checkpoint:
+        plt.savefig(checkpoint_save_dir / ('learning_metrics_' + fig_name + '.png'))
+    else:
+        plt.savefig(result_save_dir / ('learning_metrics_' + fig_name + '.png'))
 
 
 if __name__ == "__main__":
