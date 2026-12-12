@@ -2,15 +2,9 @@ import torch
 import torch.nn as nn
 
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint_sequential
 
-from arc_utils import (
-    LayerNorm2d,
-    complexNorm,
-    complexRELU,
-    GaussianRingCanonicalMask,
-    FrequencyMask,
-    getPhaseOnlyImg
-)
+from .arc_utils import LayerNorm2d, complexNorm, complexRELU, GaussianRingCanonicalMask, FrequencyMask, getPhaseOnlyImg
 
 device = torch.device("cuda:0")
 
@@ -165,7 +159,9 @@ class TRANSFORMER_BLOCK(nn.Module):
     def __init__(self,
                  dim: int,
                  num_blocks: int = 1,
-                 mode: str = 'neck'):
+                 mode: str = 'neck',
+                 use_checkpoint: bool = True
+                 ):
         super().__init__()
         assert mode in ('up', 'down', 'neck')
 
@@ -182,10 +178,20 @@ class TRANSFORMER_BLOCK(nn.Module):
 
         self.mode = mode
         self.dim = dim
+        self.use_checkpoint = use_checkpoint
+
+    def _run_blocks(self, x):
+        # gradient checkpointing: recompute block internals during backward,
+
+        # so only block-boundary activations are kept in memory.
+        if self.use_checkpoint and self.training:
+            return checkpoint_sequential(self.blocks, segments=len(self.blocks), input=x, use_reentrant=False)
+        return self.blocks(x)
 
     def forward(self, x, skip = None):
         if self.mode == 'down':
             x = self.blocks(x)
+            x = self._run_blocks(x)
             return x, x
 
         elif self.mode == 'up':
@@ -195,11 +201,11 @@ class TRANSFORMER_BLOCK(nn.Module):
             x = torch.cat((x, skip), dim=1)
             x = self.reduce(x)
             x = self.blocks(x)
-            return x
+            return self._run_blocks(x)
 
         elif self.mode == 'neck':
             x = self.blocks(x)
-            return x
+            return self._run_blocks(x)
 
 
 class Downsample(nn.Module):

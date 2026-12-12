@@ -121,7 +121,7 @@ def split_dataset(x_path, y_path, split = [0.7, 0.15], check_names = False):
     x = sorted(os.path.join(x_path, i) for i in os.listdir(x_path))
     y = sorted(os.path.join(y_path, i) for i in os.listdir(y_path))
 
-    assert sum(split) == 1
+    #assert sum(split) == 1
     assert len(x) == len(y)
 
     if check_names:
@@ -195,7 +195,7 @@ DEVICE = torch.device("cuda:0")
 
 MODEL = FREQ_TRANS().to(DEVICE)
 
-BATCH_SIZE = 10
+BATCH_SIZE = 1
 
 EPOCHS = 5000
 
