@@ -20,7 +20,7 @@ from tqdm import tqdm
 import matplotlib.pyplot as plt
 
 
-MODEL_NAME = 'overfit200x200_fixed_crops'
+MODEL_NAME = 'overfit200x200_random_crops'
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -79,8 +79,8 @@ crop_size = 200
 
 train_transforms = v2.Compose([
     v2.ToImage(),
-    #v2.RandomCrop((crop_size, crop_size)),
-    v2.CenterCrop((crop_size,crop_size)),
+    v2.RandomCrop((crop_size, crop_size)),
+    #v2.CenterCrop((crop_size,crop_size)),
     v2.RandomHorizontalFlip(p=0.5),
     v2.RandomVerticalFlip(p=0.5),
     v2.RandomChoice([
@@ -190,7 +190,7 @@ test_dataset = Dataset(test_blur, test_sharp, transforms=val_transforms)
 
 
 tiny_dataset = Dataset(train_blur, train_sharp, transforms=train_transforms)
-tiny_dataset = torch.utils.data.Subset(tiny_dataset, [0])
+tiny_dataset = torch.utils.data.Subset(tiny_dataset, [0]*9)
 
 tiny_dataset_val = Dataset(train_blur, train_sharp, transforms=val_transforms)
 tiny_dataset_val = torch.utils.data.Subset(tiny_dataset_val, [0])
@@ -203,7 +203,7 @@ DEVICE = torch.device("cuda:0")
 
 MODEL = FREQ_TRANS().to(DEVICE)
 
-BATCH_SIZE = 1
+BATCH_SIZE = 3
 
 EPOCHS = 1000
 

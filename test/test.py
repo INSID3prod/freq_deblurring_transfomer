@@ -6,17 +6,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import torch
 
-
+import numpy as np
 import matplotlib.pyplot as plt
 
 
 from train.train import MODEL, tiny_load_val
-
+from torchmetrics.image import PeakSignalNoiseRatio
+from torchmetrics import MeanSquaredError
 import torchvision.transforms as transforms
 from PIL import Image
 
 
-MODEL_NAME = 'overfit200x200_fixed_crops'
+MODEL_NAME = 'overfit200x200_random_crops'
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,14 +52,32 @@ with torch.no_grad():
 
     x, target = tiny_load_val.dataset[0]
 
-    x = x.to(device).unsqueeze(0)
+    xt = x.to(device).unsqueeze(0)
+    pred = model(xt).squeeze(0).cpu()
+    target = target.squeeze(0)
 
-    pred = model(x).cpu().squeeze(0)
+    mse = MeanSquaredError()(pred, target)
+    psnr = PeakSignalNoiseRatio(data_range=1.0)(pred, target)
+    res_str = f'MSE: {mse:.5f} | PSNR: {psnr:.2f} dB'
+    print(res_str)
 
-    pred = transforms.ToPILImage()(pred)
+    x = np.asarray(transforms.ToPILImage()(x))
+    target = np.asarray(transforms.ToPILImage()(target))
+    pred = np.asarray(transforms.ToPILImage()(pred))
 
-    #x = transforms.ToPILImage()(x)
 
-    x.show()
+def plot_res(x, y, pred, text = ''):
+    fig, ax = plt.subplots(1,3)
+    ax[0].imshow(x)
+    ax[0].set_title('смаз')
 
-    pred.show()
+    ax[1].imshow(y)
+    ax[1].set_title('целевое изображение')
+
+    ax[2].imshow(pred)
+    ax[2].set_title('результат')
+
+    fig.suptitle('результат работы алгоритма\n' + text)
+    plt.show()
+
+plot_res(x, target, pred, res_str)
