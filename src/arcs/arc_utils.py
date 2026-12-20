@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torchvision.transforms import transforms as T
 
 import math
 
@@ -267,6 +268,7 @@ class FrequencyMask(nn.Module):
 
 
 def getPhaseOnlyImg(img: torch.Tensor, log: bool = True) -> torch.Tensor:
+    img = T.Grayscale()(img)
 
     fft = torch.fft.rfft2(img, norm='ortho')
     phase = torch.angle(fft)
@@ -277,16 +279,4 @@ def getPhaseOnlyImg(img: torch.Tensor, log: bool = True) -> torch.Tensor:
 
     if log:
         phase_img = torch.log1p(phase_img)
-    return phase_img
-
-
-
-class rearrange(nn.Module):
-    def __init__(self, channels):
-        super().__init__()
-
-
-    def forward(self, inp):
-        B, C, H, W = inp.shape
-
-        pass
+    return phase_img # 1, H, W // 2 + 1

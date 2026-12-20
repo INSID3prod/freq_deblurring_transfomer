@@ -1,6 +1,9 @@
 import os
 import random
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import cv2
 import numpy as np
@@ -17,15 +20,16 @@ from tqdm import tqdm
 import matplotlib.pyplot as plt
 
 
-MODEL_NAME = 'overfit384x384crops'
+MODEL_NAME = 'overfit200x200_fixed_crops'
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 if Path('/content/drive/MyDrive').exists():
     dataset_path = Path('/content/drive/MyDrive/gopro_deblur')
     output_path = Path('/content/drive/MyDrive/deblur_experiments')
 else:
     dataset_path = Path(r'Z:\datasets\gopro_deblur')
-    output_path = Path(r'Z:\PYTHON\projects\Motion deblurring\experiments')
+    output_path = PROJECT_ROOT / 'experiments'
 
 blur_path = dataset_path / 'blur' / 'images renamed'
 sharp_path = dataset_path / 'sharp' / 'images renamed'
@@ -71,9 +75,12 @@ def set_seed(seed=42):
     return generator
 generator = set_seed(42)
 
+crop_size = 200
+
 train_transforms = v2.Compose([
     v2.ToImage(),
-    v2.RandomCrop((384, 384)),
+    #v2.RandomCrop((crop_size, crop_size)),
+    v2.CenterCrop((crop_size,crop_size)),
     v2.RandomHorizontalFlip(p=0.5),
     v2.RandomVerticalFlip(p=0.5),
     v2.RandomChoice([
@@ -87,6 +94,7 @@ train_transforms = v2.Compose([
 val_transforms = v2.Compose([
     v2.ToImage(),
     # v2.RandomCrop((384, 384)),
+    v2.CenterCrop((crop_size,crop_size)),
     v2.ToDtype(torch.float32, scale=True),
 ])
 
@@ -182,7 +190,7 @@ test_dataset = Dataset(test_blur, test_sharp, transforms=val_transforms)
 
 
 tiny_dataset = Dataset(train_blur, train_sharp, transforms=train_transforms)
-tiny_dataset = torch.utils.data.Subset(tiny_dataset, [0]*10)
+tiny_dataset = torch.utils.data.Subset(tiny_dataset, [0])
 
 tiny_dataset_val = Dataset(train_blur, train_sharp, transforms=val_transforms)
 tiny_dataset_val = torch.utils.data.Subset(tiny_dataset_val, [0])
@@ -197,7 +205,7 @@ MODEL = FREQ_TRANS().to(DEVICE)
 
 BATCH_SIZE = 1
 
-EPOCHS = 5000
+EPOCHS = 1000
 
 LR = 0.0003
 
@@ -223,7 +231,7 @@ def train_and_val(train_load, val_load,
                   model=MODEL,
                   epochs=EPOCHS,
                   optimizer=OPTIMIZER,
-                  resume = True
+                  resume = False
                   ):
 
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
@@ -242,7 +250,7 @@ def train_and_val(train_load, val_load,
         train_history = []
         val_history = []
 
-    print(f'{epochs * len(train_load)} grad descents training are started')
+    print(f'{epochs * len(train_load)} grad descents training started')
 
     for epoch in range(start_epoch, epochs):
         model.train()
@@ -309,7 +317,7 @@ def train_and_val(train_load, val_load,
                 'val_history' : val_history
             }, checkpoint_path)
 
-            if (epoch + 1) % 100 == 0:
+            if (epoch + 1) % 10 == 0:
                 plot_learning_metrics(train_history, val_history, fig_name= f'{MODEL_NAME}_auto_save', show=False, checkpoint = True)
                 print('metrics added to results')
 

@@ -4,7 +4,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint_sequential
 
-from .arc_utils import LayerNorm2d, complexNorm, complexRELU, GaussianRingCanonicalMask, FrequencyMask, getPhaseOnlyImg
+from src.arcs.arc_utils import LayerNorm2d, complexNorm, complexRELU, GaussianRingCanonicalMask, FrequencyMask, getPhaseOnlyImg
 
 device = torch.device("cuda:0")
 
@@ -98,6 +98,8 @@ class FreqAttention_Block(nn.Module):
         self.q_norm = complexNorm(dim)
         self.k_norm = complexNorm(dim)
 
+        self.out_norm = complexNorm(dim)
+
         self.Gauss_init_mask = GaussianRingCanonicalMask(num_heads=num_heads, canonical_size=64)
         self.freq_mask = FrequencyMask(num_heads=num_heads)
 
@@ -139,15 +141,17 @@ class FreqAttention_Block(nn.Module):
         v = self.split_2_heads(v, self.num_heads)
         # B, Ch, h, H, W~
 
-        W_mask = self.Gauss_init_mask(h, w)
+        #W_mask = self.Gauss_init_mask(h, w)
         #W_v = self.freq_mask(h, w_)
 
-        q = q * W_mask
-        k = k * W_mask
+        #q = q * W_mask
+        #k = k * W_mask
 
         att = v * (q * torch.conj(k))
 
         att = self.heads_2_channels(att) # B, C, H, W~
+
+        att = self.out_norm(att)
 
         out_f = self.gate(att)
 
@@ -166,7 +170,7 @@ class TRANSFORMER_BLOCK(nn.Module):
         assert mode in ('up', 'down', 'neck')
 
         blocks = []
-        blocks.append(FreqAttention_Block(dim=dim, num_heads=3))
+        #blocks.append(FreqAttention_Block(dim=dim, num_heads=3))
 
         for b in range(num_blocks - 1):
             blocks.append(Gate(dim=dim))
@@ -191,7 +195,7 @@ class TRANSFORMER_BLOCK(nn.Module):
     def forward(self, x, skip = None):
         if self.mode == 'down':
             x = self.blocks(x)
-            x = self._run_blocks(x)
+            #x = self._run_blocks(x)
             return x, x
 
         elif self.mode == 'up':
@@ -201,11 +205,13 @@ class TRANSFORMER_BLOCK(nn.Module):
             x = torch.cat((x, skip), dim=1)
             x = self.reduce(x)
             x = self.blocks(x)
-            return self._run_blocks(x)
+            #x = self._run_blocks(x)
+            return x
 
         elif self.mode == 'neck':
             x = self.blocks(x)
-            return self._run_blocks(x)
+            #x = self._run_blocks(x)
+            return x
 
 
 class Downsample(nn.Module):
@@ -213,7 +219,8 @@ class Downsample(nn.Module):
         super().__init__()
         assert dim % 2 == 0
         self.unshuffle = nn.PixelUnshuffle(2)
-        self.conv = nn.Conv2d(in_channels=dim*4, out_channels=dim * 2, kernel_size=3, padding=1)
+        self.conv = nn.Sequential(nn.Conv2d(in_channels=dim*4, out_channels=dim * 2, kernel_size=1, padding=1),              # обычная свертка kernel_size=3 - 2.6 ЛЯМОВ ПАРАМЕТРОВ!!!
+                                  nn.Conv2d(in_channels=dim * 2, out_channels=dim * 2, kernel_size=3, groups=dim * 2))
 
     def forward(self, x):
         return self.conv(self.unshuffle(x)) # 2C, H/2, W/2
@@ -245,23 +252,10 @@ class FREQ_TRANS(nn.Module):
         assert num_layers == len(num_sub_blocks) + 1
         assert num_layers > 2
 
-        self.feature_extractor = FEATURE_EXTRACTOR(in_channels =in_channels * 2, out_channels= dim_, num_layers= 1)
+        self.feature_extractor = FEATURE_EXTRACTOR(in_channels =in_channels + 1, out_channels= dim_, num_layers= 1)
 
         dims = [dim_ * (2**l) for l in range(num_layers)]
 
-        """
-        self.block_1_down = TRANSFORMER_BLOCK(dim=dims[0], num_blocks=1)
-        self.down_1 = Downsample(dim=dims[0])
-
-        self.block_2_down = TRANSFORMER_BLOCK(dim=dim*2, num_blocks=2)
-        self.down_2 = TRANSFORMER_BLOCK(dim=dim*2)
-
-        self.block_3_down = TRANSFORMER_BLOCK(dim=dim*4, num_blocks=1)
-        self.down_3 = Downsample(dim=dim)
-
-        self.block_2_down = TRANSFORMER_BLOCK(dim=dim * 2, num_blocks=2)
-        self.down_2 = TRANSFORMER_BLOCK(dim=dim * 2)
-        """
         #---------------------------------------------U-Net---------------------------------------------#
 
         down_blocks = []
@@ -301,7 +295,7 @@ class FREQ_TRANS(nn.Module):
     def forward(self, inp):
         residual = inp
 
-        x = torch.cat((inp, getPhaseOnlyImg(inp, True)), dim= 1) # 6, H, W
+        x = torch.cat((inp, getPhaseOnlyImg(inp, True)), dim= 1) # 4, H, W
 
         x = self.feature_extractor(x)
 
