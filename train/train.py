@@ -20,7 +20,7 @@ from tqdm import tqdm
 import matplotlib.pyplot as plt
 
 
-MODEL_NAME = 'overfit200x200_random_crops'
+MODEL_NAME = 'correlation_experiment'
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -79,8 +79,8 @@ crop_size = 200
 
 train_transforms = v2.Compose([
     v2.ToImage(),
-    v2.RandomCrop((crop_size, crop_size)),
-    #v2.CenterCrop((crop_size,crop_size)),
+    #v2.RandomCrop((crop_size, crop_size)),
+    v2.CenterCrop((crop_size,crop_size)),
     v2.RandomHorizontalFlip(p=0.5),
     v2.RandomVerticalFlip(p=0.5),
     v2.RandomChoice([
@@ -261,7 +261,7 @@ def train_and_val(train_load, val_load,
             blur = blur.to(device)
             sharp = sharp.to(device)
 
-            pred = model(blur)
+            pred, qks = model(blur)
 
             # sharp_mag, _ = fft_img(sharp, True)
             # loss = mix_loss(pred, sharp, pred_mag, sharp_mag, a = 0.7)
@@ -285,13 +285,12 @@ def train_and_val(train_load, val_load,
         model.eval()
         with torch.no_grad():
             val_tqdm = tqdm(val_load, leave=True)
-
             mean_loss = 0
             for b, (blur, sharp) in enumerate(val_tqdm):
                 blur = blur.to(device)
                 sharp = sharp.to(device)
 
-                pred = model(blur)
+                pred, qks_val = model(blur)
 
                 # sharp_mag, _ = fft_img(sharp, True)
                 # loss = mix_loss(pred, sharp, pred_mag, sharp_mag, a = 0.7)
@@ -321,7 +320,7 @@ def train_and_val(train_load, val_load,
                 plot_learning_metrics(train_history, val_history, fig_name= f'{MODEL_NAME}_auto_save', show=False, checkpoint = True)
                 print('metrics added to results')
 
-    return train_history, val_history
+    return train_history, val_history, qks_val
 
 def plot_learning_metrics(
     train_history,
@@ -350,7 +349,7 @@ def plot_learning_metrics(
 
 
 if __name__ == "__main__":
-    train_history, val_history = train_and_val(tiny_load, tiny_load_val)
+    train_history, val_history, qks_val = train_and_val(tiny_load, tiny_load_val)
     # train_history, val_history = train_and_val(train_load, val_load)
 
     plot_learning_metrics(train_history, val_history, fig_name= f'{MODEL_NAME}_final', show=True)

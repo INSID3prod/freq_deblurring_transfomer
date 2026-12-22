@@ -121,9 +121,7 @@ class FreqAttention_Block(nn.Module):
         return x.view(b, ch * num_heads, h, w)
 
     def forward(self, inp):
-        _, _, h, w = inp.shape
-
-        residual = inp
+        h, w = inp.shape[-2:]
 
         x = self.norm(inp)
 
@@ -136,28 +134,26 @@ class FreqAttention_Block(nn.Module):
         q = self.q_norm(q)
         k = self.k_norm(k)
 
-        q = self.split_2_heads(q, self.num_heads)
-        k = self.split_2_heads(k, self.num_heads)
-        v = self.split_2_heads(v, self.num_heads)
+        #q = self.split_2_heads(q, self.num_heads)
+        #k = self.split_2_heads(k, self.num_heads)
+        #v = self.split_2_heads(v, self.num_heads)
         # B, Ch, h, H, W~
-
         #W_mask = self.Gauss_init_mask(h, w)
         #W_v = self.freq_mask(h, w_)
-
         #q = q * W_mask
         #k = k * W_mask
 
-        att = v * (q * torch.conj(k))
 
-        att = self.heads_2_channels(att) # B, C, H, W~
+        qk = q * torch.conj(k)
 
-        att = self.out_norm(att)
 
-        out_f = self.gate(att)
+        #att = self.heads_2_channels(att) # B, C, H, W~
+        #qk = self.out_norm(qk)
+        #out_f = self.gate(att)
+        #out = torch.fft.irfft2(out_f, s = inp.shape[-2:], norm='ortho')
 
-        out = torch.fft.irfft2(out_f, s = inp.shape[-2:], norm='ortho')
+        return inp, qk #out + residual
 
-        return out + residual
 
 class TRANSFORMER_BLOCK(nn.Module):
     def __init__(self,
@@ -170,7 +166,7 @@ class TRANSFORMER_BLOCK(nn.Module):
         assert mode in ('up', 'down', 'neck')
 
         blocks = []
-        #blocks.append(FreqAttention_Block(dim=dim, num_heads=3))
+        self.freqBlock = FreqAttention_Block(dim=dim, num_heads=3)
 
         for b in range(num_blocks - 1):
             blocks.append(Gate(dim=dim))
@@ -194,9 +190,10 @@ class TRANSFORMER_BLOCK(nn.Module):
 
     def forward(self, x, skip = None):
         if self.mode == 'down':
+            _, qk = self.freqBlock(x)
             x = self.blocks(x)
             #x = self._run_blocks(x)
-            return x, x
+            return x, x, qk
 
         elif self.mode == 'up':
             assert skip is not None
@@ -204,11 +201,13 @@ class TRANSFORMER_BLOCK(nn.Module):
                 x = F.interpolate(x, skip.shape[-2:], mode='nearest')
             x = torch.cat((x, skip), dim=1)
             x = self.reduce(x)
+            _, qk = self.freqBlock(x)
             x = self.blocks(x)
             #x = self._run_blocks(x)
             return x
 
         elif self.mode == 'neck':
+            _, qk = self.freqBlock(x)
             x = self.blocks(x)
             #x = self._run_blocks(x)
             return x
@@ -303,10 +302,14 @@ class FREQ_TRANS(nn.Module):
 
         skips = []
 
+        qks = []
         # Encoder
         for block, down in zip(self.down_blocks, self.downs):
-            x, skip = block(x)
+            x, skip, qk = block(x)
             skips.append(skip)
+
+            qks.append(qk)
+
             x = down(x)
 
         # Bottleneck
@@ -323,4 +326,4 @@ class FREQ_TRANS(nn.Module):
 
         x = self.out_proj(x)
 
-        return x + residual
+        return x + residual, qks

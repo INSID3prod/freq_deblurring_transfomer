@@ -17,7 +17,7 @@ import torchvision.transforms as transforms
 from PIL import Image
 
 
-MODEL_NAME = 'overfit200x200_random_crops'
+MODEL_NAME = 'correlation_experiment'
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,9 +52,14 @@ with torch.no_grad():
 
     x, target = tiny_load_val.dataset[0]
 
+    Himg, Wimg = x.shape[-2:]
+
     xt = x.to(device).unsqueeze(0)
-    pred = model(xt).squeeze(0).cpu()
-    target = target.squeeze(0)
+    pred, fcorr = model(xt)
+
+    pred = pred.squeeze(0).cpu()
+    target = target.squeeze(0).cpu()
+
 
     mse = MeanSquaredError()(pred, target)
     psnr = PeakSignalNoiseRatio(data_range=1.0)(pred, target)
@@ -64,6 +69,9 @@ with torch.no_grad():
     x = np.asarray(transforms.ToPILImage()(x))
     target = np.asarray(transforms.ToPILImage()(target))
     pred = np.asarray(transforms.ToPILImage()(pred))
+
+
+
 
 
 def plot_res(x, y, pred, text = ''):
@@ -80,4 +88,6 @@ def plot_res(x, y, pred, text = ''):
     fig.suptitle('результат работы алгоритма\n' + text)
     plt.show()
 
-plot_res(x, target, pred, res_str)
+
+if __name__ == "__main__":
+    plot_res(x, target, pred, res_str)
