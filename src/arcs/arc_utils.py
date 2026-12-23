@@ -280,3 +280,69 @@ def getPhaseOnlyImg(img: torch.Tensor, log: bool = True) -> torch.Tensor:
     if log:
         phase_img = torch.log1p(phase_img)
     return phase_img # 1, H, W // 2 + 1
+
+
+
+class FreqParameterMask(nn.Module):
+    def __init__(self,
+                 dim: int,
+                 size: int = 32,
+                 mode: str = 'mag',
+                 noise_init_eps: float = 1e-7
+                 ):
+        super().__init__()
+
+        dims = (dim, size, size)
+
+        if mode == 'complex':
+            self.mag_parameter_mask = nn.Parameter(torch.zeros(*dims, dtype=torch.complex64) + torch.rand(*dims, dtype=torch.complex64) * noise_init_eps)
+        else:
+            self.mag_parameter_mask = nn.Parameter(torch.zeros(*dims) + torch.rand(*dims) * noise_init_eps)
+
+        self.mode = mode
+
+    def forward(self, h_img: int, w_img: int):
+        device = self.mag_parameter_mask.device
+
+        fx = torch.fft.rfftfreq(w_img, device=device) # 0, 0.5
+        fy = torch.fft.fftfreq(h_img, device=device) # -0.5, 0.5
+
+        fx = fx * 4.0 - 1.0
+        fy = fy * 2.0
+
+        grid_y, grid_x = torch.meshgrid(fy, fx, indexing='ij')
+
+        grid = torch.stack([grid_x, grid_y], dim=-1).unsqueeze(0)
+
+
+        if self.mode == 'complex':
+            mask_Re = F.grid_sample(
+                torch.real(self.mag_parameter_mask).unsqueeze(0),
+                grid,
+                mode="bilinear",
+                padding_mode="border",
+                align_corners=False
+            )
+
+            mask_Im = F.grid_sample(
+                torch.imag(self.mag_parameter_mask).unsqueeze(0),
+                grid,
+                mode="bilinear",
+                padding_mode="border",
+                align_corners=False
+            )
+            mask = torch.complex(mask_Re, mask_Im)
+
+        else:
+            mask = F.grid_sample(
+                self.mag_parameter_mask.unsqueeze(0),
+                grid,
+                mode="bilinear",
+                padding_mode="border",
+                align_corners=False
+            )
+
+        if self.mode == 'phase':
+            return torch.exp(1j * mask)
+        else:
+            return 1.0 + mask

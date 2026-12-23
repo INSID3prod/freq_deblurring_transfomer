@@ -20,7 +20,7 @@ from tqdm import tqdm
 import matplotlib.pyplot as plt
 
 
-MODEL_NAME = 'correlation_experiment'
+MODEL_NAME = 'complex_mask_32_experiment'
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -205,7 +205,7 @@ MODEL = FREQ_TRANS().to(DEVICE)
 
 BATCH_SIZE = 3
 
-EPOCHS = 1000
+EPOCHS = 340
 
 LR = 0.0003
 

@@ -16,10 +16,12 @@ from torchmetrics import MeanSquaredError
 import torchvision.transforms as transforms
 from PIL import Image
 
-from test.test import fcorr, Himg, Wimg
+from test.test import info, Himg, Wimg, H
 
 import sklearn
 import cv2
+
+
 
 def visualizeSpec(fcorr: torch.Tensor):
 
@@ -41,12 +43,11 @@ def correlationProcessing(fcorr):
         amps.append(torch.abs(fc))
         phases.append(torch.angle(fc))
 
-        amps_pca = applyPCA(amps[i])
-        plotPCA(amps_pca, 'амплитудный спектр')
+        amps_pca = applyPCA(torch.fft.fftshift(amps[i], dim=(-2,-1)))
+        phases_pca = applyPCA(torch.fft.fftshift(phases[i], dim=(-2, -1)))
 
         corr = torch.fft.irfft2(fc, (Himg, Wimg), norm='ortho')
         corr_pca = applyPCA(corr)
-        plotPCA(corr_pca, 'корреляция')
 
 
         vars['[C, H, W]'].append(str(tuple(fc.shape)))
@@ -59,13 +60,14 @@ def correlationProcessing(fcorr):
         means['фазовый спектр'].append(np.mean(phases[i].numpy()))
         means['корреляция'].append(np.mean(corr.numpy()))
 
+
+        plotSpec(H, amps_pca, phases_pca)
+
     dfVar = pd.DataFrame(vars)
     dfMean = pd.DataFrame(means)
 
-    print(dfVar)
-    print(dfMean)
-
-
+    print('дисперсия\n',dfVar)
+    print('мат ожидание\n',dfMean)
 
 
 def applyPCA(x, ch = 1):
@@ -85,13 +87,29 @@ def applyPCA(x, ch = 1):
 
     return rgb
 
-def plotPCA(pc, name = ''):
+def plotSpec(H, pcAmp, pcPhase, name = ''):
+    H2 = torch.abs(H)
+    H2 = torch.fft.fftshift(H2, dim=(-2,-1)).numpy()
 
-    plt.imshow(pc)
-    plt.title('PCA ' + name)
+    Hphase = torch.angle(H)
+    Hphase = torch.fft.fftshift(Hphase, dim=(-2,-1)).numpy()
+
+    fig, ax = plt.subplots(2,2)
+    fig.suptitle('спектр смаза и PCA карт признаков')
+    ax[0,0].imshow(pcAmp)
+    ax[0,0].set_title('PCA амплитудного спектра')
+
+    ax[0,1].imshow(np.log1p(H2))
+    ax[0,1].set_title('энергетический спектр смаза' + name)
+
+    ax[1,0].imshow(pcPhase)
+    ax[1,0].set_title('PCA фазового спектра')
+
+    ax[1,1].imshow(Hphase)
+    ax[1,1].set_title('фазовый спектр смаза')
     plt.show()
 
 
-
+fcorr = info
 
 correlationProcessing(fcorr)

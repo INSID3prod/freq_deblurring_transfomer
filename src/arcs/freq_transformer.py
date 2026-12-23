@@ -4,7 +4,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint_sequential
 
-from src.arcs.arc_utils import LayerNorm2d, complexNorm, complexRELU, GaussianRingCanonicalMask, FrequencyMask, getPhaseOnlyImg
+from src.arcs.arc_utils import LayerNorm2d, complexNorm, complexRELU, GaussianRingCanonicalMask, FrequencyMask, getPhaseOnlyImg, FreqParameterMask
 
 device = torch.device("cuda:0")
 
@@ -101,9 +101,13 @@ class FreqAttention_Block(nn.Module):
         self.out_norm = complexNorm(dim)
 
         self.Gauss_init_mask = GaussianRingCanonicalMask(num_heads=num_heads, canonical_size=64)
-        self.freq_mask = FrequencyMask(num_heads=num_heads)
+        self.freq_mask_heads = FrequencyMask(num_heads=num_heads)
 
         self.gate = complexGate(dim=dim)
+
+
+
+        self.freq_mask = FreqParameterMask(dim=dim, size=32, mode='complex')
 
     """
     def complex_init(self, h, H, W):
@@ -123,36 +127,16 @@ class FreqAttention_Block(nn.Module):
     def forward(self, inp):
         h, w = inp.shape[-2:]
 
-        x = self.norm(inp)
+        x_f = torch.fft.rfft2(inp, norm='ortho') #B, C, H, W~
 
-        x_f = torch.fft.rfft2(x, norm='ortho') #B, C, H, W~
+        mask = self.freq_mask(h, w)
 
-        qkv = self.qkv(x_f)
+        x_f = mask * x_f
 
-        q, k, v = qkv.chunk(3, dim=1)
-
-        q = self.q_norm(q)
-        k = self.k_norm(k)
-
-        #q = self.split_2_heads(q, self.num_heads)
-        #k = self.split_2_heads(k, self.num_heads)
-        #v = self.split_2_heads(v, self.num_heads)
-        # B, Ch, h, H, W~
-        #W_mask = self.Gauss_init_mask(h, w)
-        #W_v = self.freq_mask(h, w_)
-        #q = q * W_mask
-        #k = k * W_mask
+        x = torch.fft.irfft2(x_f, s= (h, w), norm='ortho')
 
 
-        qk = q * torch.conj(k)
-
-
-        #att = self.heads_2_channels(att) # B, C, H, W~
-        #qk = self.out_norm(qk)
-        #out_f = self.gate(att)
-        #out = torch.fft.irfft2(out_f, s = inp.shape[-2:], norm='ortho')
-
-        return inp, qk #out + residual
+        return x, mask #out + residual
 
 
 class TRANSFORMER_BLOCK(nn.Module):
@@ -190,7 +174,7 @@ class TRANSFORMER_BLOCK(nn.Module):
 
     def forward(self, x, skip = None):
         if self.mode == 'down':
-            _, qk = self.freqBlock(x)
+            x, qk = self.freqBlock(x)
             x = self.blocks(x)
             #x = self._run_blocks(x)
             return x, x, qk
@@ -201,16 +185,16 @@ class TRANSFORMER_BLOCK(nn.Module):
                 x = F.interpolate(x, skip.shape[-2:], mode='nearest')
             x = torch.cat((x, skip), dim=1)
             x = self.reduce(x)
-            _, qk = self.freqBlock(x)
+            x, qk = self.freqBlock(x)
             x = self.blocks(x)
             #x = self._run_blocks(x)
-            return x
+            return x, qk
 
         elif self.mode == 'neck':
-            _, qk = self.freqBlock(x)
+            x, qk = self.freqBlock(x)
             x = self.blocks(x)
             #x = self._run_blocks(x)
-            return x
+            return x, qk
 
 
 class Downsample(nn.Module):
@@ -314,15 +298,19 @@ class FREQ_TRANS(nn.Module):
 
         # Bottleneck
         for block in self.neck_blocks:
-            x = block(x)
+            x, qk = block(x)
+
+            qks.append(qk)
         # Decoder
         for up, block, skip in zip(self.ups, self.up_blocks, skips[::-1]):
             x = up(x)
-            x = block(x, skip)
+            x, qk = block(x, skip)
+
+            qks.append(qk)
 
         # ---------------------------------------------U-Net---------------------------------------------#
 
-        x = self.refinement(x)
+        x, _ = self.refinement(x)
 
         x = self.out_proj(x)
 

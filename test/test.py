@@ -10,14 +10,15 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 
-from train.train import MODEL, tiny_load_val
+from train.train import MODEL, MODEL_NAME, tiny_load_val
 from torchmetrics.image import PeakSignalNoiseRatio
 from torchmetrics import MeanSquaredError
 import torchvision.transforms as transforms
 from PIL import Image
 
 
-MODEL_NAME = 'correlation_experiment'
+#MODEL_NAME = 'mask_experiment'
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -46,6 +47,10 @@ state_dict = torch.load(best_model_path, map_location=device)
 model.load_state_dict(state_dict)
 
 
+total_params = sum(p.numel() for p in model.parameters())
+print(f"Всего параметров: {total_params:,}")
+
+
 with torch.no_grad():
     model.to(device)
     model.eval()
@@ -54,8 +59,13 @@ with torch.no_grad():
 
     Himg, Wimg = x.shape[-2:]
 
+    x_gray = transforms.Grayscale()(x)
+    target_gray = transforms.Grayscale()(target)
+
+    H = (torch.fft.rfft2(x_gray, norm='ortho') / torch.fft.rfft2(target_gray, norm='ortho') + 1e-3).squeeze(0)
+
     xt = x.to(device).unsqueeze(0)
-    pred, fcorr = model(xt)
+    pred, info = model(xt)
 
     pred = pred.squeeze(0).cpu()
     target = target.squeeze(0).cpu()
@@ -68,6 +78,7 @@ with torch.no_grad():
 
     x = np.asarray(transforms.ToPILImage()(x))
     target = np.asarray(transforms.ToPILImage()(target))
+    pred = torch.clamp(pred,0,1)
     pred = np.asarray(transforms.ToPILImage()(pred))
 
 
@@ -75,7 +86,7 @@ with torch.no_grad():
 
 
 def plot_res(x, y, pred, text = ''):
-    fig, ax = plt.subplots(1,3)
+    fig, ax = plt.subplots(1,3, figsize=(15, 5))
     ax[0].imshow(x)
     ax[0].set_title('смаз')
 
